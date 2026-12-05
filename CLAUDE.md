@@ -143,8 +143,16 @@ pass, so they live here as invariants:
     `api.upload_limit` because the channel pushes whole files from memory.
     Copy and chmod run in the CT too (`environment/lxc/files_ops.go`; copy
     names follow upstream's " copy", " copy 1"…; chmod skips symlinks).
-    Compress, decompress, search and remote pull return **501** for LXC servers
-    rather than acting on the empty Wings-local directory.
+    Compress and decompress pull the selected entries into a per-operation
+    scratch dir under `system.tmp_directory`, run upstream's unchanged archive
+    code there (`server/files_lxc.go`), and push the result back
+    (`environment/lxc/archive.go`); the decompress space check sees only the
+    scratch copy, so the CT's disk size is the hard limit. Search lists each
+    directory from the CT (one channel round trip per directory, bounded by
+    the recursion depth). Remote pull stages the download through upstream's
+    quota-checked `Write` in a scratch dir, then streams it into the CT
+    (`router/downloader/downloader_lxc.go`). No file-manager operation returns
+    501 for LXC any more.
   - **`config.files` re-apply on every start** (`onBeforeStart` →
     `ApplyConfigFiles`), like upstream's `UpdateConfigurationFiles`.
   - **Backups and restores** use the Wings-local server dir as a temporary
@@ -154,8 +162,8 @@ pass, so they live here as invariants:
     mirror is emptied afterwards.
   - **SFTP is refused** for LXC servers (it would serve the empty local dir).
   - **Not yet proven on lab-primus** (written 2026-11-20 without lab access):
-    the file ops beyond read/write (copy and chmod added 2026-12-05, also
-    unproven), the backup/restore mirror, and start-time config re-application. Unit tests cover parsing, tar round-trip and escape
+    the file ops beyond read/write (copy, chmod, compress, decompress, search
+    and remote pull added 2026-12-05, also unproven), the backup/restore mirror, and start-time config re-application. Unit tests cover parsing, tar round-trip and escape
     refusal.
 - **Egg self-sufficiency is real — with two operator disciplines.** A nine-egg
   sweep on lab-primus ran end to end for **Terraria, Factorio, Palworld, Velocity,

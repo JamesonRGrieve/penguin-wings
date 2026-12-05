@@ -5,7 +5,6 @@ package lxc
 import (
 	"bytes"
 	"context"
-	"errors"
 	"fmt"
 	"io/fs"
 	"os"
@@ -20,11 +19,6 @@ import (
 // its container, so they are reached over the scoped node channel instead. Every
 // path is confined to dataDir by containerPath, because the channel runs as
 // container-root and nothing downstream would stop "../".
-
-// ErrUnsupportedFileOp is returned for file-manager operations the LXC backend
-// does not implement yet. It is better to refuse than to act on the empty
-// Wings-local directory and report success.
-var ErrUnsupportedFileOp = errors.New("lxc: this file operation is not supported for LXC servers yet")
 
 // FileEntry is one directory entry read from inside the container. It satisfies
 // os.FileInfo so the router can hand it to the upstream filesystem.Stat.

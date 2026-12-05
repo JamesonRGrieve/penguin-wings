@@ -380,9 +380,6 @@ func getServerPullingFiles(c *gin.Context) {
 // Writes the contents of the remote URL to a file on a server.
 func postServerPullRemoteFile(c *gin.Context) {
 	s := ExtractServer(c)
-	if abortIfLXC(c, s) {
-		return
-	}
 	var data struct {
 		// Deprecated
 		Directory  string `binding:"required_without=RootPath,omitempty" json:"directory"`
@@ -474,7 +471,7 @@ func postServerPullRemoteFile(c *gin.Context) {
 		return
 	}
 
-	st, err := s.Filesystem().Stat(dl.Path())
+	st, err := statForResponse(c, s, dl.Path()) // Penguin: LXC servers stat in the container.
 	if err != nil {
 		middleware.CaptureAndAbort(c, err)
 		return
@@ -539,9 +536,6 @@ func postServerCreateDirectory(c *gin.Context) {
 
 func postServerCompressFiles(c *gin.Context) {
 	s := ExtractServer(c)
-	if abortIfLXC(c, s) {
-		return
-	}
 
 	var data struct {
 		RootPath  string   `json:"root"`
@@ -571,7 +565,15 @@ func postServerCompressFiles(c *gin.Context) {
 	// The extention comes from the panel
 	// Supported are: zip, tar.gz, tar.bz2, tar.xz
 	// No need to check if it is empty or wrong as if data.Extention is wrong the function falls back to tar.gz
-	f, mimetype, err := s.Filesystem().CompressFiles(context.Background(), data.RootPath, data.Name, data.Files, data.Extension)
+	var f os.FileInfo
+	var mimetype string
+	var err error
+	if env, ok := lxcEnvironment(s); ok {
+		// Penguin: LXC servers archive inside their container.
+		f, mimetype, err = s.LXCCompressFiles(c.Request.Context(), env, data.RootPath, data.Name, data.Files, data.Extension)
+	} else {
+		f, mimetype, err = s.Filesystem().CompressFiles(context.Background(), data.RootPath, data.Name, data.Files, data.Extension)
+	}
 	if err != nil {
 		if errors.Is(err, filesystem.ErrNoSpaceAvailable) {
 			c.AbortWithStatusJSON(http.StatusConflict, gin.H{
@@ -602,10 +604,17 @@ func postServerDecompressFiles(c *gin.Context) {
 	}
 
 	s := middleware.ExtractServer(c)
-	if abortIfLXC(c, s) {
+	lg := middleware.ExtractLogger(c).WithFields(log.Fields{"root_path": data.RootPath, "file": data.File})
+	if env, ok := lxcEnvironment(s); ok {
+		// Penguin: LXC servers unpack inside their container.
+		lg.Info("starting file decompression in the container")
+		if err := s.LXCDecompressFile(c.Request.Context(), env, data.RootPath, data.File); err != nil {
+			middleware.CaptureAndAbort(c, err)
+			return
+		}
+		c.Status(http.StatusNoContent)
 		return
 	}
-	lg := middleware.ExtractLogger(c).WithFields(log.Fields{"root_path": data.RootPath, "file": data.File})
 
 	// Refuse an archive that does not fit before writing anything, as main does,
 	// rather than stopping at the limit with part of it extracted.

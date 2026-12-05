@@ -330,7 +330,7 @@ func (dl *Download) Execute() error {
 	if res.ContentLength > 0 {
 		r = io.TeeReader(res.Body, dl.counter(res.ContentLength))
 	}
-	if err := dl.server.Filesystem().Write(p, r, res.ContentLength, 0o644); err != nil {
+	if err := dl.writeFile(ctx, p, r, res.ContentLength); err != nil { // Penguin: LXC servers write into the container.
 		return errors.WrapIf(err, "downloader: failed to write file to server directory")
 	}
 	return nil

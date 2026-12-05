@@ -47,3 +47,34 @@ func TestCopyName(t *testing.T) {
 		t.Errorf("exhausted = %q", got)
 	}
 }
+
+func TestSelectEntries(t *testing.T) {
+	t.Parallel()
+	dir, got, err := selectEntries("/world", []string{"region", "level.dat", "a/b"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if dir != dataDir+"/world" {
+		t.Errorf("dir = %q", dir)
+	}
+	want := []string{"./region", "./level.dat", "./a/b"}
+	for i := range want {
+		if got[i] != want[i] {
+			t.Errorf("entry %d = %q, want %q", i, got[i], want[i])
+		}
+	}
+	if _, got, err := selectEntries("", []string{"eula.txt"}); err != nil || got[0] != "./eula.txt" {
+		t.Errorf("root entry = %v, %v", got, err)
+	}
+	for _, bad := range [][2]string{
+		{"/world", "../server.properties"},
+		{"/world", "."},
+		{"/world", ""},
+		{"/", "../../etc/passwd"},
+		{"../..", "etc"},
+	} {
+		if _, _, err := selectEntries(bad[0], []string{bad[1]}); err == nil {
+			t.Errorf("selectEntries(%q, %q) allowed", bad[0], bad[1])
+		}
+	}
+}

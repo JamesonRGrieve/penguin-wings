@@ -7,7 +7,7 @@ import (
 	"errors"
 	"io"
 	"mime"
-	"net/http"
+	"os"
 	"path"
 	"strings"
 
@@ -25,19 +25,6 @@ import (
 func lxcEnvironment(s *server.Server) (*lxc.Environment, bool) {
 	env, ok := s.Environment.(*lxc.Environment)
 	return env, ok
-}
-
-// abortIfLXC refuses a file operation the LXC backend doesn't implement yet,
-// instead of letting it act on the empty local directory and report success.
-// It reports whether the request was aborted.
-func abortIfLXC(c *gin.Context, s *server.Server) bool {
-	if _, ok := lxcEnvironment(s); !ok {
-		return false
-	}
-	c.AbortWithStatusJSON(http.StatusNotImplemented, gin.H{
-		"error": lxc.ErrUnsupportedFileOp.Error(),
-	})
-	return true
 }
 
 // errLXCTooLarge is returned when a body is over the upload limit.
@@ -94,3 +81,38 @@ func lxcStats(entries []lxc.FileEntry) []filesystem.Stat {
 
 // lxcReadSeeker wraps file contents for serveDownload.
 func lxcReadSeeker(b []byte) io.ReadSeeker { return bytes.NewReader(b) }
+
+// listDirectoryForSearch lists dir for the file search: from the container for
+// an LXC server (one channel round trip per directory, bounded by the search's
+// recursion depth), from the Wings-local filesystem otherwise.
+func listDirectoryForSearch(c *gin.Context, s *server.Server, dir string) ([]filesystem.Stat, error) {
+	if env, ok := lxcEnvironment(s); ok {
+		entries, err := env.ListDirectory(c.Request.Context(), dir)
+		if err != nil {
+			return nil, err
+		}
+		return lxcStats(entries), nil
+	}
+	return s.Filesystem().ListDirectory(dir)
+}
+
+// statForResponse stats p for a handler's JSON reply: from the container for an
+// LXC server (by listing its directory), from the Wings-local filesystem
+// otherwise.
+func statForResponse(c *gin.Context, s *server.Server, p string) (filesystem.Stat, error) {
+	env, ok := lxcEnvironment(s)
+	if !ok {
+		return s.Filesystem().Stat(p)
+	}
+	clean := path.Clean("/" + p)
+	entries, err := env.ListDirectory(c.Request.Context(), path.Dir(clean))
+	if err != nil {
+		return filesystem.Stat{}, err
+	}
+	for _, st := range lxcStats(entries) {
+		if st.Name() == path.Base(clean) {
+			return st, nil
+		}
+	}
+	return filesystem.Stat{}, os.ErrNotExist
+}

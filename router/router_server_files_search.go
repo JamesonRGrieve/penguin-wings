@@ -56,7 +56,7 @@ func searchDirectory(s *server.Server, dir string, patternLower string, depth in
 		return // Stop recursion if depth exceeds
 	}
 
-	stats, err := s.Filesystem().ListDirectory(dir)
+	stats, err := listDirectoryForSearch(c, s, dir) // Penguin: LXC servers list from the container.
 	if err != nil {
 		c.JSON(http.StatusOK, gin.H{"message": "Directory not found"})
 		return
@@ -106,9 +106,6 @@ func searchDirectory(s *server.Server, dir string, patternLower string, depth in
 
 func getFilesBySearch(c *gin.Context) {
 	s := middleware.ExtractServer(c)
-	if abortIfLXC(c, s) {
-		return
-	}
 	dir := strings.TrimSuffix(c.Query("directory"), "/")
 	pattern := c.Query("pattern")
 
