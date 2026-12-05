@@ -240,7 +240,13 @@ func postServerCopyFile(c *gin.Context) {
 		middleware.CaptureAndAbort(c, err)
 		return
 	}
-	if abortIfLXC(c, s) {
+	if env, ok := lxcEnvironment(s); ok {
+		// Penguin: LXC servers copy inside their container.
+		if err := env.Copy(c.Request.Context(), data.Location); err != nil {
+			middleware.CaptureAndAbort(c, err)
+			return
+		}
+		c.Status(http.StatusNoContent)
 		return
 	}
 	if err := s.Filesystem().Copy(data.Location); err != nil {
@@ -636,9 +642,6 @@ var errInvalidFileMode = errors.New("invalid file mode")
 
 func postServerChmodFile(c *gin.Context) {
 	s := ExtractServer(c)
-	if abortIfLXC(c, s) {
-		return
-	}
 
 	var data struct {
 		Root  string      `json:"root"`
@@ -669,6 +672,10 @@ func postServerChmodFile(c *gin.Context) {
 				m, err := strconv.ParseUint(p.Mode, 8, 32)
 				if err != nil {
 					return errInvalidFileMode
+				}
+				if env, ok := lxcEnvironment(s); ok {
+					// Penguin: LXC servers chmod inside their container.
+					return env.Chmod(ctx, filesystem.FileModeFromUnix(m), path.Join(data.Root, p.File))
 				}
 				if err := s.Filesystem().Chmod(path.Join(data.Root, p.File), filesystem.FileModeFromUnix(m)); err != nil {
 					// Return nil if the error is an is not exists.
