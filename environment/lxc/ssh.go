@@ -86,12 +86,12 @@ func (c *SSHClient) PctExec(vmid int, argv ...string) (string, error) {
 	if err != nil {
 		return "", fmt.Errorf("lxc ssh dial: %w", err)
 	}
-	defer conn.Close()
+	defer func() { _ = conn.Close() }()
 	sess, err := conn.NewSession()
 	if err != nil {
 		return "", err
 	}
-	defer sess.Close()
+	defer func() { _ = sess.Close() }()
 	cmd := shellJoin(append([]string{"sudo", c.cfg.Wrapper, "exec", strconv.Itoa(vmid), "--"}, argv...))
 	out, err := sess.CombinedOutput(cmd)
 	if err != nil {
@@ -108,12 +108,12 @@ func (c *SSHClient) Push(vmid int, content []byte, perms, dest string) error {
 	if err != nil {
 		return fmt.Errorf("lxc ssh dial: %w", err)
 	}
-	defer conn.Close()
+	defer func() { _ = conn.Close() }()
 	sc, err := sftp.NewClient(conn)
 	if err != nil {
 		return fmt.Errorf("lxc sftp: %w", err)
 	}
-	defer sc.Close()
+	defer func() { _ = sc.Close() }()
 
 	stage := path.Join(c.cfg.StagingDir, fmt.Sprintf("stage-%d-%d", vmid, time.Now().UnixNano()))
 	f, err := sc.Create(stage)
@@ -133,7 +133,7 @@ func (c *SSHClient) Push(vmid int, content []byte, perms, dest string) error {
 	if err != nil {
 		return err
 	}
-	defer sess.Close()
+	defer func() { _ = sess.Close() }()
 	cmd := shellJoin([]string{"sudo", c.cfg.Wrapper, "push", strconv.Itoa(vmid), stage, dest, "--perms", perms})
 	if out, err := sess.CombinedOutput(cmd); err != nil {
 		return fmt.Errorf("pct push %d -> %s: %w: %s", vmid, dest, err, strings.TrimSpace(string(out)))
@@ -150,12 +150,12 @@ func (c *SSHClient) ExecStream(vmid int, stdin io.Reader, stdout io.Writer, argv
 	if err != nil {
 		return "", fmt.Errorf("lxc ssh dial: %w", err)
 	}
-	defer conn.Close()
+	defer func() { _ = conn.Close() }()
 	sess, err := conn.NewSession()
 	if err != nil {
 		return "", err
 	}
-	defer sess.Close()
+	defer func() { _ = sess.Close() }()
 	var stderr bytes.Buffer
 	sess.Stdin = stdin
 	sess.Stdout = stdout

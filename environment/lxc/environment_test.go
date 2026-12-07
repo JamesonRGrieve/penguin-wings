@@ -122,7 +122,7 @@ func TestEnvironmentPowerReads(t *testing.T) {
 	t.Run("running", func(t *testing.T) {
 		t.Parallel()
 		e := testEnv(t, newTestClient(t, func(w http.ResponseWriter, r *http.Request) {
-			fmt.Fprint(w, `{"data":{"status":"running","uptime":60,"vmid":1}}`)
+			_, _ = fmt.Fprint(w, `{"data":{"status":"running","uptime":60,"vmid":1}}`)
 		}))
 		if running, err := e.IsRunning(context.Background()); err != nil || !running {
 			t.Errorf("IsRunning = %v, %v; want true, nil", running, err)
@@ -139,7 +139,7 @@ func TestEnvironmentPowerReads(t *testing.T) {
 		t.Parallel()
 		e := testEnv(t, newTestClient(t, func(w http.ResponseWriter, r *http.Request) {
 			w.WriteHeader(http.StatusInternalServerError)
-			fmt.Fprint(w, "Configuration file 'nodes/n1/lxc/1.conf' does not exist")
+			_, _ = fmt.Fprint(w, "Configuration file 'nodes/n1/lxc/1.conf' does not exist")
 		}))
 		if exists, err := e.Exists(); err != nil || exists {
 			t.Errorf("Exists = %v, %v; want false, nil", exists, err)
@@ -155,12 +155,12 @@ func TestEnvironmentStart(t *testing.T) {
 	var statusCalls atomic.Int32
 	e := testEnv(t, newTestClient(t, func(w http.ResponseWriter, r *http.Request) {
 		if strings.HasSuffix(r.URL.Path, "/status/start") {
-			fmt.Fprint(w, `{"data":"UPID:start"}`)
+			_, _ = fmt.Fprint(w, `{"data":"UPID:start"}`)
 			return
 		}
 		// The start op waits for its node task; answer the task poll as done.
 		if strings.Contains(r.URL.Path, "/tasks/") {
-			fmt.Fprint(w, `{"data":{"status":"stopped","exitstatus":"OK"}}`)
+			_, _ = fmt.Fprint(w, `{"data":{"status":"stopped","exitstatus":"OK"}}`)
 			return
 		}
 		// status/current: first call (IsRunning) stopped, then running.
@@ -168,7 +168,7 @@ func TestEnvironmentStart(t *testing.T) {
 		if statusCalls.Add(1) >= 2 {
 			status = StatusRunning
 		}
-		fmt.Fprintf(w, `{"data":{"status":%q,"vmid":1}}`, status)
+		_, _ = fmt.Fprintf(w, `{"data":{"status":%q,"vmid":1}}`, status)
 	}))
 	if err := e.Start(context.Background()); err != nil {
 		t.Fatalf("Start: %v", err)

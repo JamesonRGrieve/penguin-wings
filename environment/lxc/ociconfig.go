@@ -133,7 +133,7 @@ func fetchRegistryToken(ctx context.Context, client *http.Client, manifestURL, r
 	if err != nil {
 		return "", fmt.Errorf("oci: probe %s: %w", manifestURL, err)
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 	if resp.StatusCode == http.StatusOK {
 		return "", nil // no auth required
 	}
@@ -218,7 +218,7 @@ func ociGet(ctx context.Context, client *http.Client, url, token, accept string)
 	if err != nil {
 		return nil, err
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 	body, err := io.ReadAll(io.LimitReader(resp.Body, 8<<20))
 	if err != nil {
 		return nil, err

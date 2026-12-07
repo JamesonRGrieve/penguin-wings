@@ -58,7 +58,7 @@ func TestPVEClientStatus(t *testing.T) {
 	var gotAuth, gotPath, gotMethod string
 	c := newTestClient(t, func(w http.ResponseWriter, r *http.Request) {
 		gotAuth, gotPath, gotMethod = r.Header.Get("Authorization"), r.URL.Path, r.Method
-		fmt.Fprint(w, `{"data":{"status":"running","uptime":123,"name":"mc-01","vmid":100}}`)
+		_, _ = fmt.Fprint(w, `{"data":{"status":"running","uptime":123,"name":"mc-01","vmid":100}}`)
 	})
 	st, err := c.Status(context.Background(), "lab-primus", 100)
 	if err != nil {
@@ -98,12 +98,12 @@ func TestPVEClientPowerRequests(t *testing.T) {
 			c := newTestClient(t, func(w http.ResponseWriter, r *http.Request) {
 				// The power op waits for its node task; answer the task poll as done.
 				if strings.Contains(r.URL.Path, "/tasks/") {
-					fmt.Fprint(w, `{"data":{"status":"stopped","exitstatus":"OK"}}`)
+					_, _ = fmt.Fprint(w, `{"data":{"status":"stopped","exitstatus":"OK"}}`)
 					return
 				}
 				gotPath, gotMethod = r.URL.Path, r.Method
 				gotTimeout = r.PostFormValue("timeout")
-				fmt.Fprint(w, `{"data":"UPID:task"}`)
+				_, _ = fmt.Fprint(w, `{"data":"UPID:task"}`)
 			})
 			if err := tc.call(c); err != nil {
 				t.Fatalf("%s: %v", tc.name, err)
@@ -125,7 +125,7 @@ func TestPVEClientErrorResponse(t *testing.T) {
 	t.Parallel()
 	c := newTestClient(t, func(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusForbidden)
-		fmt.Fprint(w, "Permission check failed")
+		_, _ = fmt.Fprint(w, "Permission check failed")
 	})
 	_, err := c.Status(context.Background(), "n1", 1)
 	if err == nil || !strings.Contains(err.Error(), "403") {
@@ -141,7 +141,7 @@ func TestWaitForStatus(t *testing.T) {
 		if calls.Add(1) >= 2 {
 			status = StatusRunning
 		}
-		fmt.Fprintf(w, `{"data":{"status":%q,"vmid":1}}`, status)
+		_, _ = fmt.Fprintf(w, `{"data":{"status":%q,"vmid":1}}`, status)
 	})
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()

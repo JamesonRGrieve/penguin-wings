@@ -214,7 +214,7 @@ func (c *PVEClient) do(ctx context.Context, method, path string, form url.Values
 	if err != nil {
 		return nil, fmt.Errorf("%s %s: %w", method, path, err)
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 	data, err := io.ReadAll(resp.Body)
 	if err != nil {
 		return nil, fmt.Errorf("read response for %s %s: %w", method, path, err)

@@ -67,7 +67,7 @@ func TestTarRoundTrip(t *testing.T) {
 	dst := t.TempDir()
 	root, err := os.OpenRoot(dst)
 	must(err)
-	defer root.Close()
+	defer func() { _ = root.Close() }()
 	must(extractTar(root, &buf))
 
 	b, err := os.ReadFile(filepath.Join(dst, "world", "region", "r.0.0.mca"))
@@ -108,7 +108,7 @@ func TestExtractTarRefusesEscape(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			defer root.Close()
+			defer func() { _ = root.Close() }()
 			if err := extractTar(root, &buf); err == nil {
 				t.Error("escaping entry extracted without error")
 			}

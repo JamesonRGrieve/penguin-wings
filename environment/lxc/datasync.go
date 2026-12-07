@@ -37,7 +37,7 @@ func (e *Environment) PullData(ctx context.Context, localDir string) error {
 	if err != nil {
 		return fmt.Errorf("lxc: open mirror dir: %w", err)
 	}
-	defer root.Close()
+	defer func() { _ = root.Close() }()
 	return e.withRunning(ctx, func() error {
 		pr, pw := io.Pipe()
 		done := make(chan error, 1)

@@ -215,12 +215,7 @@ func renderMounts(mounts []Mount) []tfMount {
 	}
 	out := make([]tfMount, 0, len(mounts))
 	for _, m := range mounts {
-		out = append(out, tfMount{
-			Volume: m.Volume,
-			Path:   m.Path,
-			Size:   m.Size,
-			Backup: m.Backup,
-		})
+		out = append(out, tfMount(m))
 	}
 	return out
 }
