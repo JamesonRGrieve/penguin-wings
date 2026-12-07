@@ -35,8 +35,15 @@ step vet go vet ./environment/lxc/...
 # router/downloader, server/filesystem/quotas); vet the ones Penguin touches
 # without that one analyzer so a new finding still fails the gate.
 step vet-upstream go vet -copylocks=false ./server/... ./router/... ./sftp/... ./config/... ./cmd/...
-if command -v golangci-lint >/dev/null; then
+# Lint is required: a runner without the pinned golangci-lint fails the gate
+# rather than skipping the step. The repo has no .golangci.yml, so the default
+# linters apply; the version is pinned because their findings change with it.
+LINT_VERSION=2.14.0
+lint_have=$(golangci-lint --version 2>&1 | head -1) || lint_have="not on PATH"
+if [[ "$lint_have" == *"version $LINT_VERSION "* ]]; then
   step lint golangci-lint run ./environment/lxc/...
+else
+  echo "== lint: FAIL (golangci-lint $LINT_VERSION required, found: $lint_have)"; fail=1
 fi
 # shellcheck disable=SC2086
 step test go test -p "${GATE_PROCS:-2}" $PKGS

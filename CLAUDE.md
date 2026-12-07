@@ -208,7 +208,9 @@ batch-work rule (SOP → *Git and Commits*).
   gofmt. gofmt is scoped to staged files because upstream carries files newer
   gofmt would rewrite.
 - **`scripts/gate.sh`** is the full gate (build, vet, lint, `go test ./...`),
-  run on the build runner, never on the desktop. Upstream packages carry
+  run on the build runner, never on the desktop, with no time cap. Lint needs
+  golangci-lint **2.14.0** on PATH (no `.golangci.yml`, so default linters); a
+  missing or different version fails the gate instead of skipping lint. Upstream packages carry
   pre-existing `copylocks` vet findings, so the gate vets them with that one
   analyzer off and vets `environment/lxc` fully. Runner layout (operator,
   2026-11-20): `GATE_DIR=/var/cache/runner/penguin-wings` (persistent caches),
