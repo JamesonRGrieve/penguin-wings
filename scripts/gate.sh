@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: AGPL-3.0-or-later
 # Penguin Wings gate: build, vet and test the packages a change touches. Runs on
-# the build runner (see the Penguin card for the lane) and stays under the
-# runner's 15-minute job cap. Runner layout: GATE_DIR holds the persistent
+# the build runner (see the Penguin card for the lane). No time cap: runner jobs
+# run to completion (operator rule, 2026-11-24); set GATE_STEP_TIMEOUT (seconds)
+# only for a one-off diagnostic run. Runner layout: GATE_DIR holds the persistent
 # caches (/var/cache/runner/<dir>); GATE_OUT holds logs and scratch and is
 # wipeable (/var/tmp/<dir>; defaults to $GATE_DIR/out). Set GATE_PKGS to the
 # touched packages (e.g. "./environment/lxc/... ./router/..."); the default is
@@ -10,8 +11,6 @@
 # to $GATE_OUT/logs and carries on past a failure; exits non-zero if any step
 # failed.
 set -uo pipefail
-# Whole job capped at 15 minutes.
-if [[ -z "${GATE_CAPPED:-}" ]]; then exec env GATE_CAPPED=1 timeout 900 "$0" "$@"; fi
 GATE_DIR=${GATE_DIR:?set GATE_DIR to the persistent cache directory}
 GATE_OUT=${GATE_OUT:-$GATE_DIR/out}
 cd "$(dirname "$0")/.."
@@ -23,7 +22,7 @@ fail=0
 step() {
   local name=$1; shift
   echo "== $name: start"
-  if timeout "${GATE_STEP_TIMEOUT:-600}" "$@" >"$GATE_OUT/logs/$name.log" 2>&1 </dev/null; then
+  if timeout "${GATE_STEP_TIMEOUT:-0}" "$@" >"$GATE_OUT/logs/$name.log" 2>&1 </dev/null; then
     echo "== $name: ok"
   else
     echo "== $name: FAIL (tail below)"; tail -40 "$GATE_OUT/logs/$name.log"; fail=1
