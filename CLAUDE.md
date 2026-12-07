@@ -160,10 +160,14 @@ pass, so they live here as invariants:
     dir is tarred into it before upstream's archiver runs, and a restore is
     pushed back into the CT (a truncating restore keeps `.penguin-run.sh`). The
     mirror is emptied afterwards.
-  - **SFTP is refused** for LXC servers (it would serve the empty local dir).
+  - **SFTP reaches the CT** (`sftp/handler_lxc.go`, picked in `Handlers()`):
+    upstream's permission, denylist, read-only and open-file checks, with each
+    request served over the scoped channel. Reads and writes are staged in a
+    scratch file under `system.tmp_directory` (a write lands in the CT when the
+    client closes it). Symlink creation is not supported for LXC.
   - **Not yet proven on lab-primus** (written 2026-11-20 without lab access):
     the file ops beyond read/write (copy, chmod, compress, decompress, search
-    and remote pull added 2026-12-05, also unproven), the backup/restore mirror, and start-time config re-application. Unit tests cover parsing, tar round-trip and escape
+    and remote pull added 2026-12-05, SFTP 2026-12-07, also unproven), the backup/restore mirror, and start-time config re-application. Unit tests cover parsing, tar round-trip and escape
     refusal.
 - **Egg self-sufficiency is real — with two operator disciplines.** A nine-egg
   sweep on lab-primus ran end to end for **Terraria, Factorio, Palworld, Velocity,

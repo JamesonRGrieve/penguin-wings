@@ -14,6 +14,7 @@ import (
 	"golang.org/x/crypto/ssh"
 
 	"github.com/pelican/wings/config"
+	"github.com/pelican/wings/environment/lxc"
 	"github.com/pelican/wings/server"
 	"github.com/pelican/wings/server/filesystem"
 )
@@ -130,6 +131,10 @@ func NewHandler(sc *ssh.ServerConn, srv *server.Server) (*Handler, error) {
 
 // Handlers returns the sftp.Handlers for this struct.
 func (h *Handler) Handlers() sftp.Handlers {
+	// Penguin: LXC servers are served from their container.
+	if env, ok := h.server.Environment.(*lxc.Environment); ok {
+		return lxcHandler{Handler: h, env: env}.handlers()
+	}
 	return sftp.Handlers{
 		FileGet:  h,
 		FilePut:  h,
