@@ -4,7 +4,6 @@ package lxc
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"sync"
 	"time"
@@ -26,10 +25,6 @@ const (
 	destroyTimeout = 10 * time.Minute
 	existsTimeout  = 30 * time.Second
 )
-
-// ErrConsolePending marks console operations (Attach/SendCommand) that will be
-// served via PVE's terminal proxy, which is not yet wired.
-var ErrConsolePending = errors.New("lxc: PVE console not yet wired")
 
 // Environment realizes a Penguin server as a persistent Proxmox LXC. Infra
 // lifecycle (create/destroy/exists) runs through embedded OpenTofu (Runner);
@@ -62,6 +57,12 @@ type Environment struct {
 	// fileMu serializes scoped-channel file operations, so two of them can't
 	// race to boot (and then stop) a stopped container's keepalive.
 	fileMu sync.Mutex
+
+	// consoleMu guards the attached console (see console.go) and the count of
+	// drops in a row while the container keeps running.
+	consoleMu       sync.Mutex
+	console         *console
+	consoleFailures int
 }
 
 // Config bundles everything needed to build an LXC environment for one server.
@@ -237,6 +238,7 @@ func (e *Environment) Start(ctx context.Context) error {
 	}
 	if running {
 		e.SetState(environment.ProcessRunningState)
+		e.attachConsole(ctx)
 		return nil
 	}
 	e.SetState(environment.ProcessStartingState)
@@ -248,7 +250,16 @@ func (e *Environment) Start(ctx context.Context) error {
 		return err
 	}
 	e.SetState(environment.ProcessRunningState)
+	e.attachConsole(ctx)
 	return nil
+}
+
+// attachConsole attaches the console of a running container. The server runs
+// without one if that fails, so the failure is logged rather than returned.
+func (e *Environment) attachConsole(ctx context.Context) {
+	if err := e.Attach(ctx); err != nil {
+		e.log().WithField("error", err).Warn("server is running without an attached console")
+	}
 }
 
 // Stop requests a graceful shutdown. A container that is already stopped is a
@@ -316,15 +327,6 @@ func (e *Environment) Uptime(ctx context.Context) (int64, error) {
 	}
 	return st.Uptime * int64(time.Second/time.Millisecond), nil
 }
-
-// Attach streams the container console to the registered log callback via PVE's
-// terminal proxy until the context is cancelled.
-// TODO: wire the PVE termproxy/vncwebsocket console protocol.
-func (e *Environment) Attach(_ context.Context) error { return ErrConsolePending }
-
-// SendCommand writes a console command to the container via PVE's terminal proxy.
-// TODO: wire the PVE termproxy console.
-func (e *Environment) SendCommand(string) error { return ErrConsolePending }
 
 // Readlog returns recent console output. PVE keeps no historical console log —
 // the live stream comes from Attach — so this returns nothing.

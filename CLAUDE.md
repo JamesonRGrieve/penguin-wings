@@ -250,9 +250,17 @@ batch-work rule (SOP → *Git and Commits*).
   into the rootfs and installs the run-script as the entrypoint; the run path is
   that entrypoint (the egg `STARTUP`), booted by `start_on_completion`. Proven end
   to end on lab-primus through the Panel application API.
-- **PVE console (termproxy)** — OPEN. `Attach`/`SendCommand` return
-  `ErrConsolePending` until the `termproxy`/`vncwebsocket` protocol is wired;
-  `ExitState` is best-effort (a stopped container reports a clean exit).
+- **PVE console (termproxy)** — WIRED 2026-12-07, unproven on the lab
+  (`environment/lxc/console.go`). `Start` attaches through `termproxy` +
+  `vncwebsocket` with the API token; output lines go to the log callback and
+  `SendCommand` types into the console (Enter = `\r`, control characters
+  refused). A console that closes while the container still runs is reattached
+  (3 in a row at most); one that closes on a stopped container marks the server
+  offline, which is how a crash is noticed. To prove on a node: that an API
+  token may open `vncwebsocket`, and that the proxy's console shows the game's
+  output for the OCI app container (its console mode). The console is a
+  terminal, so typed commands are echoed back. `ExitState` is best-effort (a
+  stopped container reports a clean exit).
 - **PDM (Proxmox Datacenter Manager)** — documented target, **PARKED**, not built
   in v1. Its guest-create API surface is unverified; if it can't create guests the
   eventual PDM backend routes to the resolved PVE node API. Keep the `NodeBackend`

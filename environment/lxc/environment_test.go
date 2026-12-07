@@ -97,12 +97,10 @@ func TestEnvironmentSetStateInvalidPanics(t *testing.T) {
 func TestEnvironmentConsoleStubs(t *testing.T) {
 	t.Parallel()
 	e := testEnv(t, &PVEClient{})
-	// Console I/O is served via PVE's terminal proxy, not yet wired.
-	if err := e.Attach(context.Background()); !errors.Is(err, ErrConsolePending) {
-		t.Errorf("Attach err = %v, want ErrConsolePending", err)
-	}
-	if err := e.SendCommand("say hi"); !errors.Is(err, ErrConsolePending) {
-		t.Errorf("SendCommand err = %v, want ErrConsolePending", err)
+	// Without an attached console a command has nowhere to go (console_test.go
+	// covers the attached console).
+	if err := e.SendCommand("say hi"); !errors.Is(err, ErrConsoleNotAttached) {
+		t.Errorf("SendCommand err = %v, want ErrConsoleNotAttached", err)
 	}
 	// Readlog is best-effort: PVE keeps no historical console log, so it returns
 	// nothing without error.

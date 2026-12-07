@@ -61,6 +61,8 @@ type PVEClient struct {
 	endpoint string
 	token    string
 	http     *http.Client
+	// tlsConfig is shared with the console websocket dialer (nil = defaults).
+	tlsConfig *tls.Config
 }
 
 // PVEClientConfig configures a PVEClient. The API token has the form
@@ -89,13 +91,16 @@ func NewPVEClient(cfg PVEClientConfig) (*PVEClient, error) {
 		timeout = defaultPVETimeout
 	}
 	transport := &http.Transport{}
+	var tlsConfig *tls.Config
 	if cfg.Insecure {
-		transport.TLSClientConfig = &tls.Config{InsecureSkipVerify: true}
+		tlsConfig = &tls.Config{InsecureSkipVerify: true}
+		transport.TLSClientConfig = tlsConfig
 	}
 	return &PVEClient{
-		endpoint: endpoint,
-		token:    cfg.APIToken,
-		http:     &http.Client{Timeout: timeout, Transport: transport},
+		endpoint:  endpoint,
+		token:     cfg.APIToken,
+		http:      &http.Client{Timeout: timeout, Transport: transport},
+		tlsConfig: tlsConfig,
 	}, nil
 }
 
