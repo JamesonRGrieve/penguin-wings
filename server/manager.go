@@ -2,6 +2,7 @@ package server
 
 import (
 	"context"
+	"crypto/tls"
 	"fmt"
 	"io"
 	"os"
@@ -24,13 +25,87 @@ type Manager struct {
 	mu      sync.RWMutex
 	client  remote.Client
 	servers []*Server
+
+	// envFactory builds the process environment for every server initialized
+	// through this manager. Defaults to DockerEnvironmentFactory.
+	envFactory EnvironmentFactory
+	// installer runs installation scripts for servers initialized through this
+	// manager. Defaults to the Docker based installer.
+	installer Installer
+	// transfersIntoExisting lets an incoming transfer fill a server the manager
+	// already has, see WithTransfersIntoExistingServers.
+	transfersIntoExisting bool
+	// restoreTLSConfig returns the TLS configuration of a backup restore
+	// download, see WithRestoreTLSConfig.
+	restoreTLSConfig func() *tls.Config
+}
+
+// ManagerOption configures optional behaviour of a Manager.
+type ManagerOption func(m *Manager)
+
+// WithEnvironmentFactory sets the factory used to create the process
+// environment of every server initialized by the manager. When not set, the
+// Docker environment is used.
+func WithEnvironmentFactory(f EnvironmentFactory) ManagerOption {
+	return func(m *Manager) {
+		m.envFactory = f
+	}
+}
+
+// WithInstaller sets the installer used to run installation scripts for every
+// server initialized by the manager. When not set, scripts run in a Docker
+// container.
+func WithInstaller(i Installer) ManagerOption {
+	return func(m *Manager) {
+		m.installer = i
+	}
+}
+
+// WithTransfersIntoExistingServers lets an incoming transfer fill a server the
+// manager already has, instead of refusing it. It is meant for embedders that
+// create the server before the transfer arrives. The server must be offline and
+// not busy, and its data directory empty; the transfer holds the server's power
+// lock while it runs (see Server.LockForIncomingTransfer). A failed transfer
+// keeps the server and its environment, empties the data directory again and
+// removes the backups the transfer received.
+func WithTransfersIntoExistingServers() ManagerOption {
+	return func(m *Manager) {
+		m.transfersIntoExisting = true
+	}
+}
+
+// WithRestoreTLSConfig sets the TLS configuration a backup restore uses to
+// download its archive, for embedders whose download links lead to hosts that
+// a private CA certifies. f is called for every restore, so a configuration
+// that follows a CA bundle on disk is current for each download. When not set,
+// or when f returns nil, the restore client keeps http.DefaultTransport's TLS
+// configuration. The restore client's address checks apply either way.
+func WithRestoreTLSConfig(f func() *tls.Config) ManagerOption {
+	return func(m *Manager) {
+		m.restoreTLSConfig = f
+	}
+}
+
+// RestoreTLSConfig returns the TLS configuration for the next backup restore
+// download, or nil for the default, see WithRestoreTLSConfig.
+func (m *Manager) RestoreTLSConfig() *tls.Config {
+	if m.restoreTLSConfig == nil {
+		return nil
+	}
+	return m.restoreTLSConfig()
+}
+
+// TransfersIntoExistingServers reports whether an incoming transfer may fill a
+// server the manager already has, see WithTransfersIntoExistingServers.
+func (m *Manager) TransfersIntoExistingServers() bool {
+	return m.transfersIntoExisting
 }
 
 // NewManager returns a new server manager instance. This will boot up all the
 // servers that are currently present on the filesystem and set them into the
 // manager.
-func NewManager(ctx context.Context, client remote.Client) (*Manager, error) {
-	m := NewEmptyManager(client)
+func NewManager(ctx context.Context, client remote.Client, opts ...ManagerOption) (*Manager, error) {
+	m := NewEmptyManager(client, opts...)
 	if err := m.init(ctx); err != nil {
 		return nil, err
 	}
@@ -40,8 +115,12 @@ func NewManager(ctx context.Context, client remote.Client) (*Manager, error) {
 // NewEmptyManager returns a new empty manager collection without actually
 // loading any of the servers from the disk. This allows the caller to set their
 // own servers into the collection as needed.
-func NewEmptyManager(client remote.Client) *Manager {
-	return &Manager{client: client}
+func NewEmptyManager(client remote.Client, opts ...ManagerOption) *Manager {
+	m := &Manager{client: client}
+	for _, opt := range opts {
+		opt(m)
+	}
+	return m
 }
 
 // Client returns the HTTP client interface that allows interaction with the
@@ -242,8 +321,6 @@ func (m *Manager) InitServer(uuid string, data remote.ServerConfigurationRespons
 		}
 	}
 
-	// Build the environment for this server from the configured backend
-	// (docker or lxc); see configureServerEnvironment.
 	settings := environment.Settings{
 		Mounts:      s.Mounts(),
 		Allocations: s.cfg.Allocations,
@@ -253,12 +330,22 @@ func (m *Manager) InitServer(uuid string, data remote.ServerConfigurationRespons
 
 	envCfg := environment.NewConfiguration(settings, s.GetEnvironmentVariables())
 
-	env, err := configureServerEnvironment(s, envCfg)
-	if err != nil {
-		return nil, err
+	// Build the process environment through the configured factory. The default
+	// is the Docker environment, alternative environments are registered with
+	// WithEnvironmentFactory.
+	factory := m.envFactory
+	if factory == nil {
+		// Penguin: the default factory builds the configured backend (docker or
+		// lxc); see configureServerEnvironment.
+		factory = configureServerEnvironment
 	}
-	s.Environment = env
-	s.StartEventListeners()
+	if env, err := factory(s, envCfg); err != nil {
+		return nil, err
+	} else {
+		s.Environment = env
+		s.installer = m.installer
+		s.StartEventListeners()
+	}
 
 	// If the server's data directory exists, force disk usage calculation.
 	if _, err := os.Stat(s.Filesystem().Path()); err == nil {

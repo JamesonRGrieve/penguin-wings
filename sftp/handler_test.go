@@ -4,12 +4,17 @@ import (
 	"encoding/binary"
 	"errors"
 	"io"
+	"os"
+	"path/filepath"
+	"sync"
 	"testing"
+	"time"
 
 	"github.com/apex/log"
 	pkgsftp "github.com/pkg/sftp"
 
 	"github.com/pelican/wings/config"
+	"github.com/pelican/wings/internal/database"
 	"github.com/pelican/wings/server"
 	"github.com/pelican/wings/server/filesystem"
 )
@@ -159,16 +164,15 @@ func TestHandlerRejectsMalformedSetstatAttributes(t *testing.T) {
 		permissions: []string{PermissionFileUpdate},
 		logger:      log.WithField("test", t.Name()),
 	}
-	request := pkgsftp.NewRequest("Setstat", "/")
-	request.Flags = 1 // SSH_FILEXFER_ATTR_SIZE
+	request := setstatRequest(t, "/", 1, nil) // SSH_FILEXFER_ATTR_SIZE with no size
 
 	if err := h.Filecmd(request); !errors.Is(err, pkgsftp.ErrSSHFxBadMessage) {
 		t.Fatalf("expected bad message, got %v", err)
 	}
 
-	request.Flags = sftpAttributeExtended
-	request.Attrs = make([]byte, 4)
-	binary.BigEndian.PutUint32(request.Attrs, ^uint32(0))
+	attrs := make([]byte, 4)
+	binary.BigEndian.PutUint32(attrs, ^uint32(0))
+	request = setstatRequest(t, "/", sftpAttributeExtended, attrs)
 	if err := h.Filecmd(request); !errors.Is(err, pkgsftp.ErrSSHFxBadMessage) {
 		t.Fatalf("expected extended attributes to be rejected, got %v", err)
 	}
@@ -187,10 +191,9 @@ func TestSetstatMode(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			request := pkgsftp.NewRequest("Setstat", "/test")
-			request.Flags = 4 // SSH_FILEXFER_ATTR_PERMISSIONS
-			request.Attrs = make([]byte, 4)
-			binary.BigEndian.PutUint32(request.Attrs, tt.mode)
+			attrs := make([]byte, 4)
+			binary.BigEndian.PutUint32(attrs, tt.mode)
+			request := setstatRequest(t, "/test", 4, attrs) // SSH_FILEXFER_ATTR_PERMISSIONS
 
 			mode, err := setstatMode(request)
 			if err != nil {
@@ -200,5 +203,160 @@ func TestSetstatMode(t *testing.T) {
 				t.Fatalf("expected mode %04o, got %04o", tt.expected, mode)
 			}
 		})
+	}
+}
+
+var (
+	testDatabaseOnce sync.Once
+	testDatabaseErr  error
+)
+
+// initTestDatabase opens the activity database that file writes are logged to,
+// which can only be opened once per process.
+func initTestDatabase(t *testing.T) {
+	t.Helper()
+	testDatabaseOnce.Do(func() {
+		dir, err := os.MkdirTemp("", "wings-sftp-test")
+		if err != nil {
+			testDatabaseErr = err
+			return
+		}
+		cfg := config.Get()
+		cfg.System.RootDirectory = dir
+		config.Set(cfg)
+		testDatabaseErr = database.Initialize()
+	})
+	if testDatabaseErr != nil {
+		t.Fatal(testDatabaseErr)
+	}
+}
+
+func TestFilewriteOnlyTruncatesWhenRequested(t *testing.T) {
+	tests := []struct {
+		name     string
+		flags    uint32
+		expected string
+	}{
+		// A resumed upload opens the existing file without SSH_FXF_TRUNC.
+		{name: "resume", flags: 0x02, expected: "hello WORLD"},
+		{name: "truncate", flags: 0x02 | 0x08 | 0x10, expected: "\x00\x00\x00\x00\x00\x00WORLD"},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			cfg := &config.Configuration{AuthenticationToken: "test-token"}
+			cfg.System.User.Uid = os.Getuid()
+			cfg.System.User.Gid = os.Getgid()
+			config.Set(cfg)
+			initTestDatabase(t)
+
+			srv, err := server.New(nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			root := t.TempDir()
+			if err := os.WriteFile(filepath.Join(root, "test.txt"), []byte("hello world"), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			fs, err := filesystem.New(root, 0, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			h := Handler{
+				server:      srv,
+				fs:          fs,
+				events:      &eventHandler{},
+				permissions: []string{PermissionFileUpdate},
+				logger:      log.WithField("test", t.Name()),
+			}
+			request := pkgsftp.NewRequest("Put", "/test.txt")
+			request.Flags = tt.flags
+
+			w, err := h.Filewrite(request)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err := w.WriteAt([]byte("WORLD"), 6); err != nil {
+				t.Fatal(err)
+			}
+			if err := w.(io.Closer).Close(); err != nil {
+				t.Fatal(err)
+			}
+
+			b, err := os.ReadFile(filepath.Join(root, "test.txt"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if string(b) != tt.expected {
+				t.Fatalf("expected %q, got %q", tt.expected, b)
+			}
+		})
+	}
+}
+
+func TestSetstatAppliesTimes(t *testing.T) {
+	config.Set(&config.Configuration{AuthenticationToken: "test-token"})
+	srv, err := server.New(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	root := t.TempDir()
+	fs, err := filesystem.New(root, 0, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	h := Handler{
+		server:      srv,
+		fs:          fs,
+		permissions: []string{PermissionFileUpdate},
+		logger:      log.WithField("test", t.Name()),
+	}
+	p := filepath.Join(root, "test.txt")
+	if err := os.WriteFile(p, []byte("test"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(p, 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	atime := time.Date(2020, 1, 2, 3, 4, 5, 0, time.UTC)
+	mtime := time.Date(2021, 6, 7, 8, 9, 10, 0, time.UTC)
+	attrs := make([]byte, 8)
+	binary.BigEndian.PutUint32(attrs[0:], uint32(atime.Unix()))
+	binary.BigEndian.PutUint32(attrs[4:], uint32(mtime.Unix()))
+	request := setstatRequest(t, "/test.txt", 8, attrs) // SSH_FILEXFER_ATTR_ACMODTIME
+
+	if err := h.Filecmd(request); !errors.Is(err, pkgsftp.ErrSSHFxOk) {
+		t.Fatalf("expected setstat to succeed, got %v", err)
+	}
+	st, err := os.Stat(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !st.ModTime().Equal(mtime) {
+		t.Fatalf("expected mtime %v, got %v", mtime, st.ModTime())
+	}
+	if st.Mode().Perm() != 0o755 {
+		t.Fatalf("expected mode 0755 to be kept, got %04o", st.Mode().Perm())
+	}
+
+	attrs = make([]byte, 12)
+	binary.BigEndian.PutUint32(attrs[0:], 0o600)
+	binary.BigEndian.PutUint32(attrs[4:], uint32(atime.Unix()))
+	binary.BigEndian.PutUint32(attrs[8:], uint32(atime.Unix()))
+	request = setstatRequest(t, "/test.txt", 4|8, attrs) // SSH_FILEXFER_ATTR_PERMISSIONS | SSH_FILEXFER_ATTR_ACMODTIME
+
+	if err := h.Filecmd(request); !errors.Is(err, pkgsftp.ErrSSHFxOk) {
+		t.Fatalf("expected setstat to succeed, got %v", err)
+	}
+	st, err = os.Stat(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !st.ModTime().Equal(atime) {
+		t.Fatalf("expected mtime %v, got %v", atime, st.ModTime())
+	}
+	if st.Mode().Perm() != 0o600 {
+		t.Fatalf("expected mode 0600, got %04o", st.Mode().Perm())
 	}
 }

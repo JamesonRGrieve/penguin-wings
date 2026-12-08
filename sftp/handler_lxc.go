@@ -125,11 +125,13 @@ func (h lxcHandler) Filewrite(request *sftp.Request) (io.WriterAt, error) {
 		return nil, sftp.ErrSSHFxFailure
 	}
 	permission := PermissionFileUpdate
+	exists := true
 	if st, err := h.stat(p); err != nil {
 		if !errors.Is(err, os.ErrNotExist) {
 			return nil, h.sftpErr(err, "stat for write", p)
 		}
 		permission = PermissionFileCreate
+		exists = false
 	} else if st.IsDir() {
 		return nil, sftp.ErrSSHFxFailure
 	}
@@ -145,7 +147,19 @@ func (h lxcHandler) Filewrite(request *sftp.Request) (io.WriterAt, error) {
 		slot.close()
 		return nil, h.sftpErr(err, "scratch dir", p)
 	}
-	f, err := os.OpenFile(path.Join(dir, "staged"), os.O_RDWR|os.O_CREATE|os.O_TRUNC, 0o600)
+	// As upstream's Filewrite, the file is only truncated when the client asks:
+	// a client resuming an upload opens it without SSH_FXF_TRUNC and writes the
+	// rest, so the staged copy starts from the file in the container.
+	staged := "staged"
+	if exists && !request.Pflags().Trunc {
+		if err := h.env.PullEntries(h.server.Context(), dir, path.Dir(p), []string{path.Base(p)}); err != nil {
+			_ = os.RemoveAll(dir)
+			slot.close()
+			return nil, h.sftpErr(err, "read file for write", p)
+		}
+		staged = path.Base(p)
+	}
+	f, err := os.OpenFile(path.Join(dir, staged), os.O_RDWR|os.O_CREATE, 0o600)
 	if err != nil {
 		_ = os.RemoveAll(dir)
 		slot.close()
@@ -190,8 +204,13 @@ func (h lxcHandler) Filecmd(request *sftp.Request) error {
 		if _, err := h.stat(p); err != nil {
 			return h.sftpErr(err, "setstat", p)
 		}
-		if err := h.env.Chmod(ctx, mode, p); err != nil {
-			return h.sftpErr(err, "setstat", p)
+		// As upstream, only the attributes the client sent are applied, so a
+		// request that sets only the times leaves the mode alone. The times
+		// themselves are not applied in the container.
+		if request.AttrFlags().Permissions {
+			if err := h.env.Chmod(ctx, mode, p); err != nil {
+				return h.sftpErr(err, "setstat", p)
+			}
 		}
 	case "Rename":
 		if !h.can(PermissionFileUpdate) {
